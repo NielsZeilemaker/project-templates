@@ -7,6 +7,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import re
 import sqlite3
 import stat
 import subprocess
@@ -87,6 +88,74 @@ class Project(contextlib.AbstractContextManager):
     def stop(self) -> None:
         for patch in getattr(self, "_patches", []):
             patch.stop()
+
+
+class IgnoredDependenciesTest(unittest.TestCase):
+    def test_the_generated_pyproject_has_testmon_ignore_the_project_and_itself(self) -> None:
+        text = (ROOT / "templates/_lang/python/_pyproject.toml.jinja").read_text()
+        self.assertIn('testmon_ignore_dependencies = ["{{ project_name }}", "pytest-testmon"]', text)
+
+
+class IgnoredDependenciesEnvironmentTest(unittest.TestCase):
+    """The environment testmon recorded leaves out `testmon_ignore_dependencies`: the one checked here must too."""
+
+    PACKAGES = (("demo", "0.2.0"), ("pytest-testmon", "2.2.0"), ("requests", "2.32.0"))
+
+    def fake_testmon(self) -> mock._patch_dict:
+        """testmon.common with testmon's own get_system_packages and drop_patch_version, over fixed packages."""
+        common = types.ModuleType("testmon.common")
+
+        def get_system_packages(ignore=None) -> str:
+            ignore = ignore or {"pytest-testmon"}
+            return ", ".join(sorted(f"{n} {v}" for n, v in self.PACKAGES if n not in ignore))
+
+        common.get_system_packages = get_system_packages
+        common.drop_patch_version = lambda text: re.sub(r"\b([\w_-]+\s\d+\.\d+)\.\w+\b", r"\1", text)
+        package = types.ModuleType("testmon")
+        package.common = common
+        return mock.patch.dict(sys.modules, {"testmon": package, "testmon.common": common})
+
+    def record(self, project: Project, ignore: list[str] | None) -> Path:
+        """A .testmondata as testmon records it with `ignore` configured."""
+        python = "{}.{}.{}".format(*sys.version_info[:3])
+        with self.fake_testmon():
+            from testmon.common import drop_patch_version, get_system_packages
+
+            packages = drop_patch_version(get_system_packages(ignore=ignore))
+        db = project.path / ".testmondata"
+        con = sqlite3.connect(db)
+        con.execute("create table environment (system_packages text, python_version text)")
+        con.execute("insert into environment values (?, ?)", (packages, python))
+        con.commit()
+        con.close()
+        return db
+
+    def test_data_recorded_with_the_configured_ignored_packages_passes_the_check(self) -> None:
+        with Project() as project, self.fake_testmon():
+            Path("pyproject.toml").write_text(
+                '[tool.pytest.ini_options]\ntestmon_ignore_dependencies = ["demo", "pytest-testmon"]\n'
+            )
+            self.assertEqual(["demo", "pytest-testmon"], testmon_data.ignored_dependencies())
+            db = self.record(project, ["demo", "pytest-testmon"])
+            self.assertEqual("requests 2.32", sqlite3.connect(db).execute("select system_packages from environment").fetchone()[0])
+            testmon_data.check_environment(db)  # no RuntimeError
+
+    def test_without_the_setting_testmons_default_applies_and_other_data_is_refused(self) -> None:
+        with Project() as project, self.fake_testmon():
+            self.assertIsNone(testmon_data.ignored_dependencies())
+            testmon_data.check_environment(self.record(project, None))
+            Path("pyproject.toml").write_text(
+                '[tool.pytest.ini_options]\ntestmon_ignore_dependencies = ["demo", "pytest-testmon"]\n'
+            )
+            with self.assertRaises(RuntimeError):  # recorded with the default, checked with the setting
+                testmon_data.check_environment(project.path / ".testmondata")
+
+    def test_a_line_of_names_is_read_as_pytest_reads_an_args_option(self) -> None:
+        with Project():
+            Path("pyproject.toml").write_text('[tool.pytest.ini_options]\ntestmon_ignore_dependencies = "demo pytest-testmon"\n')
+            self.assertEqual(["demo", "pytest-testmon"], testmon_data.ignored_dependencies())
+            Path("pyproject.toml").write_text("not = [toml")
+            self.assertIsNone(testmon_data.ignored_dependencies())
 
 
 class TaskTest(unittest.TestCase):
@@ -424,6 +493,40 @@ class ModeTest(unittest.TestCase):
                 self.assertEqual("--testmon-noselect", flag)
                 self.assertIn(path, said)
                 Path(path).unlink()
+
+    def commit_release_files(self, version: str = "0.1.0") -> None:
+        Path("pyproject.toml").write_text(f'[project]\nname = "demo"\nversion = "{version}"\ndependencies = ["requests"]\n')
+        Path("CHANGELOG.md").write_text("# Changes\n")
+        git("add", ".")
+        git("commit", "-qm", "release files")
+        Path(testmon_data.REV_FILE).write_text(git("rev-parse", "HEAD") + "\n")
+
+    def test_a_release_only_change_selects_instead_of_running_the_whole_tier(self) -> None:
+        self.commit_release_files()
+        Path("pyproject.toml").write_text(Path("pyproject.toml").read_text().replace("0.1.0", "0.2.0"))
+        Path("uv.lock").write_text(lock("0.2.0"))
+        Path("CHANGELOG.md").write_text("# Changes\n\n## 0.2.0\n")
+        flag, said = self.mode()
+        self.assertEqual("--testmon-forceselect", flag, said)
+        self.assertEqual([], testmon_data.unseen())
+
+    def test_a_dependency_change_beside_a_release_bump_runs_the_whole_tier(self) -> None:
+        self.commit_release_files()
+        Path("pyproject.toml").write_text(Path("pyproject.toml").read_text().replace("0.1.0", "0.2.0").replace('"requests"', '"requests", "rich"'))
+        Path("uv.lock").write_text(lock("0.2.0", requests="2.33.0"))
+        flag, said = self.mode()
+        self.assertEqual("--testmon-noselect", flag)
+        self.assertIn("pyproject.toml", said)
+        self.assertIn("uv.lock", said)
+
+    def test_a_lock_change_of_another_package_alone_runs_the_whole_tier(self) -> None:
+        Path(testmon_data.REV_FILE).write_text(self.project.sha + "\n")
+        Path("uv.lock").write_text(lock(requests="2.33.0"))
+        self.assertEqual(["uv.lock"], testmon_data.unseen())
+
+    def test_a_new_pyproject_is_not_a_release_bump(self) -> None:
+        Path("pyproject.toml").write_text('[project]\nname = "demo"\nversion = "0.1.0"\n')
+        self.assertEqual(["pyproject.toml"], testmon_data.unseen())
 
     def test_data_with_no_known_base_runs_the_whole_tier(self) -> None:
         Path(testmon_data.REV_FILE).unlink()
