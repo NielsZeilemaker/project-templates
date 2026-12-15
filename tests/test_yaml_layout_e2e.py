@@ -7,7 +7,9 @@ of the pack from GitHub.
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -151,6 +153,126 @@ class YamlLayoutE2ETest(unittest.TestCase):
             project.run("git", "remote", "set-url", "origin", str(project.origin))
             project.run("git", "switch", "-q", "main")
             project.run("git", "branch", "-q", "-D", "held")
+
+    def test_test_changed_restores_testmon_data_names_what_runs_and_fails_a_refused_download_in_ci(self) -> None:
+        """The generated project's `mise run test:changed` through mise and a real pytest-testmon (#294)."""
+        project = self.project
+        stub = project.scratch / "bin/gh-testmon"
+        stub.write_text(
+            "#!/usr/bin/env python3\nimport json, os, sys\n"
+            "if os.environ.get('STUB_REFUSE'):\n    sys.exit('gh: HTTP 403: Resource not accessible by integration')\n"
+            "print(json.dumps({'artifacts': []}))\n"
+        )
+        stub.chmod(0o755)
+        project.run("uv", "sync", "-q")
+        tests = project.path / "tests"
+        source = next((project.path / "src").glob("*/__init__.py"))
+        for leftover in project.path.glob(".testmondata*"):  # the setup's own pre-push run left some
+            leftover.unlink()
+        try:
+            first = project.mise("run", "test:changed", check=False, TESTMON_GH=str(stub))
+            output = first.stdout + first.stderr
+            self.assertEqual(0, first.returncode, output)
+            self.assertIn("no artifact for dependency key", output)  # restore says only that
+            self.assertIn("the data has no known base: running the whole tier", output)
+            self.assertIn("passed", output)
+            head = project.run("git", "rev-parse", "HEAD").stdout.strip()
+            self.assertEqual(head, (project.path / ".testmondata.rev").read_text().strip())  # a whole-tier pass dated it
+
+            source.write_text(source.read_text() + "\n# a change testmon can trace\n")
+            second = project.mise("run", "test:changed", check=False, TESTMON_GH=str(stub))
+            output = second.stdout + second.stderr
+            self.assertEqual(0, second.returncode, output)
+            self.assertIn("using the .testmondata already here", output)
+            self.assertIn("selecting the tests the change affects", output)
+            self.assertTrue(tests.is_dir())
+
+            for leftover in project.path.glob(".testmondata*"):
+                leftover.unlink()
+            refused = project.mise("run", "test:changed", check=False, TESTMON_GH=str(stub), STUB_REFUSE="1", GITHUB_ACTIONS="true")
+            output = refused.stdout + refused.stderr
+            self.assertNotEqual(0, refused.returncode, output)
+            self.assertIn("the token needs `actions: read`", output)
+            self.assertNotIn("passed", output)  # it failed before the tests
+        finally:
+            project.run("git", "checkout", "--", ".")
+            for leftover in project.path.glob(".testmondata*"):
+                leftover.unlink()
+
+    def test_test_affected_runs_the_selected_tests_through_the_testmon_restore(self) -> None:
+        """The generated project's `mise run test:affected`, the loop's PR gate, narrows the path set with the restored data (#294)."""
+        project = self.project
+        pkg = next((project.path / "src").glob("*/__init__.py")).parent
+        (pkg / "alpha.py").write_text("def one() -> int:\n    return 1\n")
+        (pkg / "beta.py").write_text("def two() -> int:\n    return 2\n")
+        (project.path / "tests/test_alpha.py").write_text(
+            f"from {pkg.name} import alpha\n\n\ndef test_one() -> None:\n    assert alpha.one() == 1\n"
+        )
+        (project.path / "tests/test_beta.py").write_text(
+            f"from {pkg.name} import beta\n\n# the alpha module is not used here\n\n\n"
+            "def test_two() -> None:\n    assert beta.two() == 2\n\n\ndef test_two_again() -> None:\n    assert beta.two() == 2\n"
+        )
+        project.commit("test: two modules")
+        project.run("git", "push", "-q", "origin", "main")
+        project.run("git", "fetch", "-q", "origin")
+        bundle = project.scratch / "bundle"
+        bundle.mkdir()
+        head = project.run("git", "rev-parse", "HEAD").stdout.strip()
+        stub = project.scratch / "bin/gh-affected"
+        stub.write_text(
+            "#!/usr/bin/env python3\nimport json, os, shutil, sys\n"
+            "if sys.argv[1] == 'api':\n"
+            "    print(json.dumps({'artifacts': json.loads(os.environ['STUB_ARTIFACTS'])}))\n"
+            "else:\n"
+            "    shutil.copy(os.environ['STUB_BUNDLE'] + '/.testmondata', sys.argv[sys.argv.index('-D') + 1] + '/.testmondata')\n"
+        )
+        stub.chmod(0o755)
+
+        def clean() -> None:
+            for leftover in project.path.glob(".testmondata*"):
+                leftover.unlink()
+
+        def passed(done: subprocess.CompletedProcess[str]) -> int:
+            found = re.search(r"(\d+) passed", done.stdout + done.stderr)
+            self.assertIsNotNone(found, done.stdout[-3000:] + done.stderr[-3000:])
+            return int(found.group(1))  # type: ignore[union-attr]
+
+        clean()
+        try:
+            record = project.mise("run", "test:changed", TESTMON_GH=str(stub), STUB_ARTIFACTS="[]")  # the default branch's whole-tier run
+            self.assertEqual(0, record.returncode)
+            shutil.copy(project.path / ".testmondata", bundle / ".testmondata")
+            key = project.run("uv", "run", "python", "scripts/testmon_data.py", "key").stdout.strip()
+            artifacts = json.dumps([{"name": f"testmon-{key}-{head}", "expired": False, "workflow_run": {"id": 7}}])
+            env = {"TESTMON_GH": str(stub), "GATE_BASE": head, "STUB_BUNDLE": str(bundle)}
+
+            (pkg / "alpha.py").write_text("def one() -> int:\n    return 2 - 1\n")
+            clean()
+            path_set = project.run("uv", "run", "--with", "PyYAML==6.0.3", "python", "scripts/affected_tests.py", head).stdout.split()
+            collected = project.run("uv", "run", "pytest", "--collect-only", "-q", *path_set).stdout
+            total = int(re.search(r"(\d+) tests? collected", collected).group(1))  # type: ignore[union-attr]
+            without = project.mise("run", "test:affected", STUB_ARTIFACTS="[]", **env)
+            self.assertEqual(total, passed(without), without.stdout + without.stderr)  # no data: exactly the path set
+
+            clean()
+            restored = project.mise("run", "test:affected", STUB_ARTIFACTS=artifacts, **env)
+            output = restored.stdout + restored.stderr
+            self.assertIn(f"testmon: restored testmon-{key}-{head}", output)
+            self.assertIn("selecting the tests the change affects", output)
+            self.assertLess(passed(restored), total, output)  # beta's tests do not depend on alpha
+
+            clean()
+            (pkg / "alpha.py").write_text("def one() -> int:\n    return 1\n")
+            (project.path / "docs").mkdir(exist_ok=True)
+            (project.path / "docs/note.md").write_text("a note\n")
+            nothing = project.mise("run", "test:affected", STUB_ARTIFACTS=artifacts, **env)
+            self.assertEqual(0, nothing.returncode)
+            self.assertIn("test:affected: no test selected", nothing.stdout + nothing.stderr)
+            self.assertNotIn("testmon: restored", nothing.stdout + nothing.stderr)
+        finally:
+            project.run("git", "checkout", "--", ".")
+            project.run("git", "clean", "-fdq", "docs")
+            clean()
 
     def test_a_project_without_ci_has_no_loop_ci_and_merges_on_its_local_ci_record(self) -> None:
         project = Project(include_ci=False)
