@@ -22,6 +22,8 @@ class GateSlotTest(unittest.TestCase):
         self.env = {**os.environ, "XDG_CACHE_HOME": self.cache}
         self.env.pop("GATE_SLOTS", None)
         self.env.pop("LOOP_GATE_SLOT_HELD", None)
+        self.env.pop("GATE_JOBS", None)  # a caller's value, or the gatekeeper heavy slot's, would decide the sizing under test
+        self.env.pop("CI", None)  # GitHub Actions sets CI=true, which sizes to every core
         self.env.pop("LC_ALL", None)  # the fake uptime keys on it: a runner's own LC_ALL=C would hide the override
 
     def start(self, *command: str) -> subprocess.Popen[str]:
@@ -142,6 +144,27 @@ class GateSlotTest(unittest.TestCase):
                 with self.subTest(form=form, load=load):
                     self.host("10", form.format(load))
                     self.assertEqual(self.jobs(), jobs)
+
+    def test_a_caller_set_gate_jobs_is_kept_and_an_empty_one_is_sized(self) -> None:
+        self.host("10", "load averages: 9.99 1.00 0.50")
+        self.env["GATE_JOBS"] = "3"
+        self.assertEqual(self.jobs(), "3")
+        self.env["GATE_JOBS"] = ""
+        self.assertEqual(self.jobs(), "1")
+        del self.env["GATE_JOBS"]
+        self.assertEqual(self.jobs(), "1")
+        self.host("10", "load averages: 0.00 1.00 0.50")
+        self.assertEqual(self.jobs(), "10")
+
+    def test_ci_true_uses_every_core_whatever_the_load_and_a_set_value_still_wins(self) -> None:
+        self.host("2", "load averages: 1.50 1.00 0.50")
+        self.env["CI"] = "true"
+        self.assertEqual(self.jobs(), "2")
+        self.env["GATE_JOBS"] = "1"
+        self.assertEqual(self.jobs(), "1")
+        del self.env["GATE_JOBS"]
+        self.env["CI"] = "false"
+        self.assertEqual(self.jobs(), "1")
 
     def test_unreadable_cores_or_load_fall_back_to_one_core_and_no_load(self) -> None:
         self.host("", "no load here")
