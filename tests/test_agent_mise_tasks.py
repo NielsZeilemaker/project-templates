@@ -72,6 +72,11 @@ def fake_executable(directory: Path, name: str) -> None:
             '  rm -f "$FAKE_APM_PRUNE_REMOVES"\n'
             "fi\n"
             'if [ "${1:-}" = "install" ] && '
+            '[ -n "${FAKE_APM_INSTALL_REFUSES_IF_PRESENT:-}" ] && '
+            '[ -e "$FAKE_APM_INSTALL_REFUSES_IF_PRESENT" ]; then\n'
+            '  echo "stale path present at install" >&2; exit 9\n'
+            "fi\n"
+            'if [ "${1:-}" = "install" ] && '
             '[ -n "${FAKE_APM_INSTALL_WRITES:-}" ]; then\n'
             '  printf "written by install\\n" > "$FAKE_APM_INSTALL_WRITES"\n'
             "fi\n"
@@ -313,6 +318,24 @@ class AgentMiseTasksTest(unittest.TestCase):
             ],
             self.commands(),
         )
+
+    def test_sync_frozen_clears_a_stale_apm_modules_before_installing(self) -> None:
+        # A gitignored apm_modules/ left by an older pack makes apm --frozen read its stale apm.yml (#334).
+        (self.project / "apm.lock.yaml").touch()
+        stale = self.project / "apm_modules/owner/pack/apm.yml"
+        stale.parent.mkdir(parents=True)
+        stale.write_text("version: 0.0.1\n")
+        self.initialize_git()
+        self.env["FAKE_APM_INSTALL_REFUSES_IF_PRESENT"] = str(stale)  # the install must already find it gone
+
+        result = self.run_task("agent:sync", "--frozen")
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertFalse(stale.exists())
+        self.assertEqual(
+            f"{self.bin}/apm install --frozen --target claude,codex,antigravity", self.commands()[0]
+        )
+        self.assertIn(f"{self.bin}/apm audit --ci --no-policy", self.commands())
 
     def test_sync_frozen_without_a_lock_passes_only_when_apm_has_nothing_to_install(self) -> None:
         # apm writes no lock for a manifest that installs nothing, and its --frozen refuses without one.
