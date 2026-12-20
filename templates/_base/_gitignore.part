@@ -10,7 +10,7 @@ apm_modules/
 # .claude/settings.json and .claude/apm-hooks.json stay committed: apm merges the packs' hooks into them and, without
 # both, adds those hooks again on every install.
 .agents/skills/
-.claude/skills/
+.claude/skills/*
 .claude/hooks/
 .codex/
 {% endif -%}
@@ -23,6 +23,18 @@ AGENTS.local.md
 # One checkout's own loop config and notes
 .agents/loop.local.yml
 .agents/loop.local.md
+
+{%- if include_agent_layer and own_skills %}
+
+# agent:sync writes the packs' ignore lines between these markers, in place; the negations below come last, so they win
+# >>> pack-declared ignore lines (written by agent:sync) >>>
+# <<< pack-declared ignore lines <<<
+
+# This project's own shipped skills, tracked symlinks under .claude/skills/ beside the installed ones
+{%- for name in own_skills %}
+!/.claude/skills/{{ name }}
+{%- endfor %}
+{%- endif %}
 
 # Agents' worktrees
 .worktrees/
