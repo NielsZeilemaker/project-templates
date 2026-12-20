@@ -278,8 +278,13 @@ def gatekeeper_scripts() -> Path:
 _PACK: list[Path] = []
 # Pack scripts a project calls only where the installed pack has them, since the pinned tag may predate them: setup:github
 # syncs the issue forms with issue_forms.py when github-tracker ships it (#237, kzarzycki/agent-skills#3927), and ci:issue-lint
-# lints only where the gatekeeper ships issue_lint.py, which a pack with lint-issue has (agent-skills#3932).
-OPTIONAL_PACK_SCRIPTS = {"github-tracker/scripts/issue_forms.py", "gatekeeper/scripts/issue_lint.py"}
+# lints only where the gatekeeper ships issue_lint.py, which a pack with lint-issue has (agent-skills#3932). The pre-push
+# hooks try the guards skill's scripts first and fall back to the gatekeeper's, so a pin that predates the guards skill
+# (agent-skills#4766) lacks the first two; drop them once the pin carries that release.
+OPTIONAL_PACK_SCRIPTS = {
+    "github-tracker/scripts/issue_forms.py", "gatekeeper/scripts/issue_lint.py",
+    "guards/scripts/hold_guard.py", "guards/scripts/push_merge_guard.py",
+}
 
 
 def pinned_pack() -> Path:
