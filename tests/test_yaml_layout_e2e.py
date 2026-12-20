@@ -144,7 +144,8 @@ class YamlLayoutE2ETest(unittest.TestCase):
             project.run("git", "commit", "-q", "--no-verify", "-m", "chore: drop the guard")
             missing = project.run("git", "push", "origin", "held", check=False, PATH=path, SKIP=skip)
             self.assertNotEqual(0, missing.returncode, missing.stdout + missing.stderr)
-            self.assertIn(f"hold_guard found no {GUARD}", missing.stdout + missing.stderr)
+            # the hook's text names the guards skill's path; a pack pinned before that skill names the gatekeeper's
+            self.assertRegex(missing.stdout + missing.stderr, rf"hold_guard found no ({re.escape(GUARD)}|{re.escape(OLD_GUARD)})")
             self.assertIn("run mise run agent:sync", missing.stdout + missing.stderr)
 
             # a repo without .gatekeeper.yml is no loop repo: a missing guard says nothing and the push goes
