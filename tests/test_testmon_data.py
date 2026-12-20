@@ -8,6 +8,8 @@ import importlib.util
 import io
 import os
 import re
+import shlex
+import shutil
 import sqlite3
 import stat
 import subprocess
@@ -39,6 +41,12 @@ source = {{ {own_source} }}
 
 def lock(own: str = "0.1.0", requests: str = "2.32.0", own_source: str = 'editable = "."') -> str:
     return LOCK.format(own=own, own_source=own_source).replace("2.32.0", requests)
+
+
+def workspace(version: str, requests: str = "2.32.0") -> str:
+    """A uv.lock of a workspace: the root and three members at one git version, and requests."""
+    own = lambda name, path: f'[[package]]\nname = "{name}"\nversion = "{version}"\nsource = {{ editable = "{path}" }}\n'
+    return lock(own=version, requests=requests) + own("a", "packages/a") + own("b", "packages/b") + own("c", "libs/c") + own("v", "libs/v").replace("editable", "virtual")
 
 
 def git(*args: str) -> str:
@@ -94,6 +102,68 @@ class IgnoredDependenciesTest(unittest.TestCase):
     def test_the_generated_pyproject_has_testmon_ignore_the_project_and_itself(self) -> None:
         text = (ROOT / "templates/_lang/python/_pyproject.toml.jinja").read_text()
         self.assertIn('testmon_ignore_dependencies = ["{{ project_name }}", "pytest-testmon"]', text)
+
+
+class WorkspaceMembersTest(unittest.TestCase):
+    def test_every_member_is_ignored_beside_the_projects_setting_and_the_run_is_told(self) -> None:
+        with Project():
+            Path("uv.lock").write_text(workspace("0.1+gaaa"))
+            self.assertEqual(["a", "b", "c", "demo", "v"], testmon_data.workspace_members())  # the root too
+            self.assertEqual(["pytest-testmon", "a", "b", "c", "demo", "v"], testmon_data.ignored_dependencies())
+            Path("pyproject.toml").write_text('[tool.pytest.ini_options]\ntestmon_ignore_dependencies = ["demo", "a"]\n')
+            self.assertEqual(["demo", "a", "b", "c", "v"], testmon_data.ignored_dependencies())
+            with mock.patch.object(subprocess, "run") as run:
+                run.return_value.returncode = 0
+                testmon_data.pytest("--testmon-noselect", ["t"], ["-q"])
+            self.assertEqual(["-o", "testmon_ignore_dependencies=demo a b c v"], run.call_args.args[0][-3:-1])
+            out = subprocess.run(["python3", str(ROOT / "templates/_lang/python/_testmon_data.py"), "ignore"],
+                                 capture_output=True, text=True, check=True).stdout.strip()
+            self.assertEqual(testmon_data.ignore_option(), out)  # what the CI recording task puts in PYTEST_ADDOPTS
+            self.assertEqual(["-o", "testmon_ignore_dependencies=demo a b c v"], shlex.split(out))
+
+    def recording_task_options(self, lock_text: str, inherited: str | None = "--junitxml=r.xml") -> list[str]:
+        """The PYTEST_ADDOPTS the real testmon:record command hands to mise, with stand-ins for uv and mise."""
+        text = (ROOT / "templates/_lang/python/_mise_tasks.part").read_text()
+        command = re.search(r"\[tasks\.\"testmon:record\"\].*?\nrun = '(.*?)' #", text, re.S).group(1)
+        with Project() as project:
+            Path("uv.lock").write_text(lock_text)
+            shutil.copy(ROOT / "templates/_lang/python/_testmon_data.py", "testmon_data.py")
+            Path("scripts").mkdir()
+            Path("scripts/testmon_data.py").write_text(Path("testmon_data.py").read_text())
+            bin = project.path / "bin"
+            bin.mkdir()
+            (bin / "uv").write_text('#!/bin/sh\nshift 2; exec python3 "$@"\n')  # uv run python ...
+            (bin / "mise").write_text('#!/bin/sh\nprintf "%s" "$PYTEST_ADDOPTS"\n')
+            for tool in bin.iterdir():
+                tool.chmod(0o755)
+            env = {**os.environ, "PATH": f"{bin}{os.pathsep}{os.environ['PATH']}"}
+            env.pop("PYTEST_ADDOPTS", None)  # CI can start with it unset: the assignment must still reach mise
+            if inherited is not None:
+                env["PYTEST_ADDOPTS"] = inherited
+            out = subprocess.run(["sh", "-c", command], env=env,
+                                 capture_output=True, text=True, check=True).stdout
+        return shlex.split(out)
+
+    def test_the_ci_recording_task_hands_pytest_the_option_and_keeps_existing_options(self) -> None:
+        self.assertEqual(["--junitxml=r.xml", "-o", "testmon_ignore_dependencies=pytest-testmon a b c demo v"],
+                         self.recording_task_options(workspace("0.1+gaaa")))
+
+    def test_the_ci_recording_task_exports_the_option_when_nothing_was_inherited(self) -> None:
+        self.assertEqual(["-o", "testmon_ignore_dependencies=pytest-testmon a b c demo v"],
+                         self.recording_task_options(workspace("0.1+gaaa"), inherited=None))
+
+    def test_the_ci_recording_task_adds_nothing_for_a_single_package(self) -> None:
+        self.assertEqual(["--junitxml=r.xml"], self.recording_task_options(lock()))
+
+    def test_a_single_package_adds_nothing(self) -> None:
+        with Project(), mock.patch.object(subprocess, "run") as run:
+            Path("pyproject.toml").write_text('[tool.pytest.ini_options]\ntestmon_ignore_dependencies = ["demo", "pytest-testmon"]\n')
+            run.return_value.returncode = 0
+            self.assertEqual([], testmon_data.workspace_members())
+            self.assertEqual(["demo", "pytest-testmon"], testmon_data.ignored_dependencies())  # the setting alone
+            self.assertEqual("", testmon_data.ignore_option())  # the CI recording task adds nothing
+            testmon_data.pytest("--testmon-noselect", [])
+            self.assertNotIn("-o", run.call_args.args[0])
 
 
 class IgnoredDependenciesEnvironmentTest(unittest.TestCase):
@@ -205,6 +275,11 @@ class KeyTest(unittest.TestCase):
     def test_a_dependency_renamed_at_the_same_version_changes_the_key(self) -> None:
         with Project():
             self.assertNotEqual(self.key(lock()), self.key(lock().replace('name = "requests"', 'name = "requests2"')))
+
+    def test_workspace_members_versions_from_git_do_not_move_the_key(self) -> None:
+        with Project():
+            self.assertEqual(self.key(workspace("0.1+gaaa")), self.key(workspace("0.1+gbbb")))
+            self.assertNotEqual(self.key(workspace("0.1+gaaa")), self.key(workspace("0.1+gaaa", requests="2.33.0")))
 
     def test_the_key_command_prints_the_key(self) -> None:
         with Project():

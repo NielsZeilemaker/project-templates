@@ -5,6 +5,7 @@
     python scripts/testmon_data.py stamp      # dates the data to HEAD, after a whole-tier run that passed
     python scripts/testmon_data.py run [TARGET...] [-- PYTEST_OPTION...]   # restore, pytest with the mode flag, retry and stamp: test:changed and test:affected
     python scripts/testmon_data.py key        # prints the artifact name's dependency key
+    python scripts/testmon_data.py ignore     # prints the pytest option that ignores the uv workspace members, or nothing
 
 A fresh worktree or cloud VM has no `.testmondata`, so testmon selects every test. The push run on the default
 branch (loop-ci.yml) uploads that file as the artifact `testmon-<key>-<sha>`, `<key>` being a hash of the locked
@@ -77,9 +78,10 @@ def tables(x: object, what: str) -> list[dict]:
 
 
 def is_own(p: dict) -> bool:
-    """The project's own entry of uv.lock: source `.`, editable or virtual."""
+    """An entry of uv.lock that is the project's own: an editable or virtual source, at any path, so every member
+    of a uv workspace (each takes its version from git, which changes at every commit) counts, not only `.`."""
     src = table(p.get("source", {}), "uv.lock source")
-    return src.get("editable") == "." or src.get("virtual") == "."
+    return "editable" in src or "virtual" in src
 
 
 def unreadable() -> tuple[type[Exception], ...]:
@@ -243,16 +245,38 @@ def artifacts() -> dict[str, int]:
     return out
 
 
+def workspace_members() -> list[str]:
+    """Names of the own entries of uv.lock (editable or virtual, root `.` included) when it holds a workspace, that
+    is an own entry beside the root; [] for a single-package project (pyproject's `testmon_ignore_dependencies`
+    names the root there) or a lock this cannot read."""
+    try:
+        packages = tables(
+            tomllib.loads(Path("uv.lock").read_text()).get("package", []), "uv.lock package"
+        )
+        own = [p for p in packages if is_own(p)]
+        if all("." in table(p.get("source", {}), "uv.lock source").values() for p in own):
+            return []
+        return sorted(p["name"] for p in own)
+    except unreadable():
+        return []
+
+
 def ignored_dependencies() -> list[str] | None:
-    """pyproject.toml's `testmon_ignore_dependencies`, which testmon leaves out of the packages it records (as a list,
-    or a line of names as pytest reads an `args` option); None where none is set, which is testmon's own default."""
+    """What testmon leaves out of the packages it records: pyproject.toml's `testmon_ignore_dependencies` (a list,
+    or a line of names as pytest reads an `args` option; none set is testmon's own default, None) and the uv
+    workspace members, whose git versions change at every commit. The same list goes to the record run (pytest())
+    and to local_environment(), so recorded and compared data agree."""
     try:
         names = tomllib.loads(Path("pyproject.toml").read_text())["tool"]["pytest"]["ini_options"][
             "testmon_ignore_dependencies"
         ]
+        names = shlex.split(names) if isinstance(names, str) else [str(n) for n in names]
     except config_errors():
-        return None
-    return shlex.split(names) if isinstance(names, str) else [str(n) for n in names] or None
+        names = []
+    members = workspace_members()
+    if members and not names:
+        names = ["pytest-testmon"]  # testmon's default, which an explicit list replaces
+    return list(dict.fromkeys([*names, *members])) or None
 
 
 def local_environment() -> tuple[str, str]:
@@ -352,8 +376,21 @@ def restore() -> str:
         return whole_tier(f"no data restored ({stderr[-1] if stderr else repr(e)})")
 
 
+def ignore_option() -> str:
+    """The pytest option that leaves the workspace members out of the recorded packages, shell-quoted (for
+    PYTEST_ADDOPTS, which the CI recording task sets); empty without members, where pyproject's setting applies."""
+    ignore = workspace_members() and ignored_dependencies()
+    return shlex.join(["-o", f"testmon_ignore_dependencies={shlex.join(ignore)}"]) if ignore else ""
+
+
 def pytest(flag: str, targets: list[str], opts: tuple[str, ...] | list[str] = ()) -> int:
-    return subprocess.run([sys.executable, "-m", "pytest", *targets, *opts, flag]).returncode
+    ignore = (
+        workspace_members() and ignored_dependencies()
+    )  # [] without members: pyproject's own setting applies
+    extra = ["-o", f"testmon_ignore_dependencies={shlex.join(ignore)}"] if ignore else []
+    return subprocess.run(
+        [sys.executable, "-m", "pytest", *targets, *opts, *extra, flag]
+    ).returncode
 
 
 def test(targets: list[str], opts: tuple[str, ...] | list[str]) -> int:
@@ -390,5 +427,7 @@ if __name__ == "__main__":
         if arg == ["stamp"]
         else restore()
         if arg == ["restore"]
+        else ignore_option()
+        if arg == ["ignore"]
         else sys.exit(__doc__)
     )
