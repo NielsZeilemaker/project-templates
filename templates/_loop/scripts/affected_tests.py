@@ -215,10 +215,16 @@ def rules() -> Rules:
     select, own, config = policy_select(), own_rules(), pytest_config()
     where = ".gatekeeper.yml select:"
     roots = strings(own, "test_roots", "pyproject.toml [tool.affected_tests]")
-    addopts = [*ini_args(config.get("addopts")), *shlex.split(os.environ.get("PYTEST_ADDOPTS", ""))]
+    from_config = ini_args(config.get("addopts"))
+    from_env = shlex.split(os.environ.get("PYTEST_ADDOPTS", ""))
+    addopts = [*from_config, *from_env]
     # the options the fast tier runs with: addopts (PYTEST_ADDOPTS after it), then the task's own
     ignores, ignore_globs = ignore_options(
-        [*addopts, *shlex.split(os.environ.get("TESTMON_PYTEST_OPTS", ""))]
+        {
+            "addopts": from_config,
+            "PYTEST_ADDOPTS": from_env,
+            "TESTMON_PYTEST_OPTS": shlex.split(os.environ.get("TESTMON_PYTEST_OPTS", "")),
+        }
     )
     build_inputs = strings(select, "build_inputs", where)
     in_queue = select.get("build_inputs_in_queue", "floor")
@@ -250,21 +256,39 @@ def rules() -> Rules:
     )
 
 
-def ignore_options(opts: list[str]) -> tuple[list[str], list[str]]:
+def ignore_options(sources: dict[str, list[str]]) -> tuple[list[str], list[str]]:
     """The `--ignore` paths (in git's path space; one outside the project is dropped) and `--ignore-glob` patterns of
-    pytest options, in either `--ignore=X` or `--ignore X` form."""
+    pytest options (by where they come from), read with argparse as pytest reads them, so `--ignore X`, `--ignore=X`
+    and what counts as a value (`-1`) follow the running Python. One with no value, or an `--ignore` that is the repo
+    root (a symlink or `../<project>` to it too), would drop every target and leave `test:affected` green running
+    nothing: it exits naming the option and its source."""
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False, exit_on_error=False)
+    parser.add_argument("--ignore", action="append", default=[])
+    parser.add_argument("--ignore-glob", action="append", default=[])
     paths: list[str] = []
     globs: list[str] = []
-    for i, opt in enumerate(opts):
-        name, eq, value = opt.partition("=")
-        if name not in ("--ignore", "--ignore-glob"):
-            continue
-        if not eq:
-            value = opts[i + 1] if i + 1 < len(opts) else ""
-        if name == "--ignore-glob":
+    for source, opts in sources.items():
+        try:
+            found, _ = parser.parse_known_args(opts)
+        except argparse.ArgumentError as e:
+            raise SystemExit(
+                f"affected-tests: {e.argument_name} has no value in {source}: it would ignore every test"
+            ) from None
+        for value in found.ignore_glob:
+            if not value:
+                raise SystemExit(
+                    f"affected-tests: --ignore-glob has no value in {source}: it would ignore every test"
+                )
             globs.append(value)
-        elif (path := repo_path(value)) is not None:
-            paths.append(path)
+        for value in found.ignore:
+            path = repo_path(value) if value else None
+            if not value or path == "." or Path(value).resolve() == Path.cwd().resolve():
+                what = "is the repo root" if value else "has no value"
+                raise SystemExit(
+                    f"affected-tests: --ignore {value} {what} in {source}: it would ignore every test"
+                )
+            if path is not None:
+                paths.append(path)
     return paths, globs
 
 
