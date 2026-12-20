@@ -116,7 +116,8 @@ class YamlLayoutTest(unittest.TestCase):
                     self.assertIn(".agents/loop.yml", checked.stdout)
                     self.assertIn(".gatekeeper.yml", checked.stdout)
                     # .agents/loop.yml names no model id: its keys are commented examples but the branch globs, so the pack's defaults apply
-                    self.assertEqual({"loop": {"ignore_branches": ["spike/*", "project/*"]}}, yaml.safe_load((project / ".agents/loop.yml").read_text()))
+                    self.assertIsNone(yaml.safe_load((project / ".agents/loop.yml").read_text()))
+                    self.assertEqual({"ignore_branches": ["spike/*", "project/*"]}, yaml.safe_load((project / ".agents/guards.yml").read_text()))
                     self.assertNotRegex((project / ".agents/loop.yml").read_text(), r"(?i)claude-(opus|sonnet|haiku|fable)|gpt-\d|gemini-\d")
 
     def test_the_seed_ships_verified_bot_lanes_and_never_exempts_a_third_party_bot(self) -> None:

@@ -31,7 +31,8 @@ elif path.endswith("/events"):
 else:
     sys.exit(1)
 """
-GUARD = ".agents/skills/gatekeeper/scripts/hold_guard.py"
+GUARD = ".agents/skills/guards/scripts/hold_guard.py"  # the e2e pack pin may still ship it under gatekeeper (below)
+OLD_GUARD = ".agents/skills/gatekeeper/scripts/hold_guard.py"
 CLAUDE_GUARD = ".claude/skills/gatekeeper/scripts/hold_guard.py"
 
 
@@ -137,7 +138,7 @@ class YamlLayoutE2ETest(unittest.TestCase):
             self.assertIn("hold_guard: refused, #7 is held", held.stdout + held.stderr)
 
             # the pack not vendored (both guard paths missing from the commit): the hook fails and names the fix
-            for guard_path in (GUARD, CLAUDE_GUARD):
+            for guard_path in (GUARD, OLD_GUARD, CLAUDE_GUARD, CLAUDE_GUARD.replace("claude/skills/gatekeeper", "claude/skills/guards")):
                 if (project.path / guard_path).exists():
                     project.run("git", "rm", "-q", guard_path)
             project.run("git", "commit", "-q", "--no-verify", "-m", "chore: drop the guard")

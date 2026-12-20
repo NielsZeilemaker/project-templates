@@ -1,0 +1,5 @@
+# The pre-push guards' config (the pack's guards skill: push_merge_guard and hold_guard). Branches the guards leave alone:
+# a spike is throwaway, and a project branch holds a team's own work, whose PRs into it follow `targets: "project/*"` in
+# .gatekeeper.yml. Before the pack release that ships the guards skill, the guards read these from `loop.ignore_branches`
+# in .agents/loop.yml instead.
+ignore_branches: [spike/*, project/*]

@@ -60,9 +60,10 @@ class LoopDefaultsTest(unittest.TestCase):
             {"project/*": {"loop": {"required": False, "spec_required": False}}},
             rules["targets"],
         )
+        self.assertIsNone(yaml.safe_load((project / ".agents/loop.yml").read_text()))  # every key is a commented example
         self.assertEqual(
-            {"loop": {"ignore_branches": ["spike/*", "project/*"]}},
-            yaml.safe_load((project / ".agents/loop.yml").read_text()),
+            {"ignore_branches": ["spike/*", "project/*"]},
+            yaml.safe_load((project / ".agents/guards.yml").read_text()),
         )
         done = subprocess.run(
             [

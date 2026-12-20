@@ -1581,7 +1581,8 @@ class AgentLayerGenerationTest(unittest.TestCase):
         loop_columns = ["Intent", "Needs owner", "Ready", "Build", "Verify", "Sign-off", "Done"]
         self.assertEqual({column: column for column in loop_columns}, tracker["board"])
         self.assertEqual(["components", "board"], list(tracker))  # categories, labels and renames are commented out
-        self.assertEqual({"loop": {"ignore_branches": ["spike/*", "project/*"]}}, yaml.safe_load((project / ".agents/loop.yml").read_text()))  # only the branch globs are set
+        self.assertIsNone(yaml.safe_load((project / ".agents/loop.yml").read_text()))  # every key is a commented example
+        self.assertEqual({"ignore_branches": ["spike/*", "project/*"]}, yaml.safe_load((project / ".agents/guards.yml").read_text()))  # only the branch globs are set
         for name, headings in (
             (
                 ".agents/loop.md",

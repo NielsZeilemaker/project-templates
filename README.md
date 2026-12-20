@@ -387,7 +387,7 @@ facts from four seeds, each the project's own once written (`_skip_if_exists`), 
 
 `lint:loop-config`, a pre-commit hook on `.gatekeeper.yml`, `.agents/loop.yml` and `.agents/loop.local.yml` and a
 `lint:` task `mise run check` runs, is the pack's `loop_config.py check`: it refuses a key or a value the pack
-doesn't know. In a repo with `.gatekeeper.yml`, the push guards (`push_merge_guard`, `hold_guard`) and
+doesn't know. In a repo with `.gatekeeper.yml`, the push guards (`push_merge_guard`, `hold_guard`, from the pack's `guards` skill, configured in `.agents/guards.yml`) and
 `lint:loop-config` fail naming `mise run agent:sync` when the pack's script is missing, instead of passing unseen
 (#246); without `.gatekeeper.yml` they stay quiet.
 

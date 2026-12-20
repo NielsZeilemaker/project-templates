@@ -338,7 +338,6 @@ class YamlLayoutMigrationTest(unittest.TestCase):
             "cloud.env": "project-env",
             "cloud.gate": "mise run check",
             "cloud.worker": "claude-cloud",
-            "loop.ignore_branches": "[\"spike/*\", \"project/*\"]",
             "placement": "CI",
         }, values)
 
