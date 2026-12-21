@@ -236,8 +236,8 @@ class SkillsInstalledTest(unittest.TestCase):
             self.assertNotIn(INSTALL, workflow.read_text(), workflow.name)
 
     def test_installed_sync_leaves_the_edit_check_to_apm(self) -> None:
-        installed = (render(skills="installed") / "mise.toml").read_text()
-        committed = (render() / "mise.toml").read_text()
+        installed = (render(skills="installed") / "scripts/agent-sync").read_text()
+        committed = (render() / "scripts/agent-sync").read_text()
         self.assertNotIn("agent:intake -- --check", installed)
         self.assertIn("agent:intake -- --check", committed)
 

@@ -94,6 +94,10 @@ lives once, in `mise.toml` `[tools]` or the toolchain's lock file:
   part.
 - `setup:dev` (alias `bootstrap`) installs the dependencies and the git hooks.
 
+A task's `run` is one command or a few lines. A longer program is a script in `scripts/` (`Scripts/` in an Apple
+project), which `copier update` keeps current: `agent-sync` (`agent:sync`), `agent_intake.py` (`agent:intake`),
+`pack_lock.py` (`lint:pack-lock`) and `ci_parts.py` (`ci:parts`).
+
 `.pre-commit-config.yaml` holds only `repo: local` hooks with
 `language: system`; each hook's entry is `mise run lint:<tool> --`, so pre-commit
 only stashes unstaged changes and passes the staged files.
@@ -889,6 +893,10 @@ becomes `workflow.max_passes` in `.agents/loop.yml`, and `loop.ignore_branches` 
 naming its replacement: convert them with `MIGRATING.md` before the pack moves to the floor. The `docs/agents/`
 conversion above still writes the keys of the release before this one (a follow-up moves it), so a project converting
 from `docs/agents/` converts those keys the same way.
+
+An update past `v0.31.0-dev.4` moves the programs of `agent:sync`, `agent:intake`, `lint:pack-lock` and `ci:parts` out
+of `mise.toml` into `scripts/` (`agent-sync`, `agent_intake.py`, `pack_lock.py`, `ci_parts.py`). The tasks keep their
+names, flags and output. A project that edited one of those `run` strings gets a conflict there: move the edit to the script.
 
 Updating to v0.10.0 moved the pack to `^0.21.0` (a caret on 0.x:
 `^0.18.0` never takes 0.19.0, nor `^0.20.0` 0.21.0); run
