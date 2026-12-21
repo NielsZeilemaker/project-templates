@@ -25,6 +25,7 @@ class CloudPrecommitGuardsTest(unittest.TestCase):
                 self.assertIn(f'mise exec -- pre-commit init-templatedir "$HOME/.git-template" {HOOK_TYPES}', script)
                 self.assertIn(f"mise exec -- pre-commit install {HOOK_TYPES}", script)
                 self.assertLess(script.index("mise install"), script.index("init.templateDir"))
+                self.assertIn("mise exec -- pre-commit install-hooks", script)  # the snapshot holds the hooks' tools
 
     def test_setup_dev_installs_all_hook_types(self) -> None:
         task = mise_config(render())["tasks"]["setup:dev"]

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import yaml
 
-from tests.test_agent_layer_generation import mise_config, LEAVES, MISE, ROOT, render
+from tests.test_agent_layer_generation import mise_config, precommit_hooks, LEAVES, MISE, ROOT, render
 
 GHALINT = "aqua:suzuki-shunsuke/ghalint@1.6.0"
 # A release or deploy workflow must not cancel in progress: a run stopped halfway leaves things half-published.
@@ -242,8 +242,9 @@ class WorkflowPolicyTest(unittest.TestCase):
         project = render("software/python")
         tools = mise_config(project)
         self.assertEqual("1.6.0", tools["tools"]["ghalint"])
-        self.assertIn("ghalint run", tools["tasks"]["lint:ghalint"]["run"])
-        self.assertIn("lint:ghalint", (project / ".pre-commit-config.yaml").read_text())
+        hook = precommit_hooks(project)["ghalint"]  # check:lint runs every hook
+        self.assertEqual("mise exec -- ghalint run", hook["entry"])
+        self.assertRegex(".github/workflows/loop-checks.yml", hook["files"])
 
     def test_the_readme_gives_the_adopter_step(self) -> None:
         readme = (ROOT / "README.md").read_text()

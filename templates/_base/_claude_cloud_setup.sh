@@ -12,6 +12,7 @@ if [ -n "$repo" ]; then
   git config --global init.templateDir "$HOME/.git-template"
   mise exec -- pre-commit init-templatedir "$HOME/.git-template" -t pre-commit -t commit-msg -t pre-push
   mise exec -- pre-commit install -t pre-commit -t commit-msg -t pre-push
+  mise exec -- pre-commit install-hooks  # their tools, so the snapshot holds them
 fi
 
 # Docker, where the image ships it. sudo drops the session's proxy variables, and a dockerd started
