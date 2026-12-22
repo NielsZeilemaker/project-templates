@@ -29,7 +29,8 @@ run = "{{ scripts_dir }}/agent-sync"
 [tasks."lint:pack-lock"]
 description = "Fails while apm.yml pins a pack release that apm.lock.yaml, and so the vendored skills, doesn't hold: run mise run agent:sync."
 # A lint: task, so check:lint runs it: CI's always-on lint job, the local-ci gate and test:affected.
-run = "python3 {{ scripts_dir }}/pack_lock.py"
+# -I: a project's own {{ scripts_dir }}/json.py or re.py must not shadow the standard library.
+run = "python3 -I {{ scripts_dir }}/pack_lock.py"
 
 [tasks."agent:intake"]
 description = "Turns each local edit of a deployed skill file into a patch against the pack's copy, to port into the pack or drop."
@@ -38,7 +39,11 @@ flag "--refresh" help="Take the newer compatible pack first; a patch the release
 flag "--check" help="Exit 1 while a drifted file has no intake or a patch is unresolved; else remove each dropped edit to a file the pack no longer ships (agent:sync runs this)"
 """
 env = { APM_PINNED = "{{ apm_version }}" }
-run = "python3 {{ scripts_dir }}/agent_intake.py"
+run = """
+command -v apm >/dev/null || { echo "error: apm {{ apm_version }} is required; run 'mise install'" >&2; exit 127; }
+command -v python3 >/dev/null || { echo "error: python3 is required; run 'mise install'" >&2; exit 127; }
+python3 -I {{ scripts_dir }}/agent_intake.py
+"""
 
 # Launcher tasks are coding-agent-specific. Add one only when the coding agent
 # has a stable CLI.
