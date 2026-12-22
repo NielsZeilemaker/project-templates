@@ -577,7 +577,7 @@ class AgentMiseTasksTest(unittest.TestCase):
         for name in ("json.py", "re.py"):
             (self.project / "scripts" / name).write_text('if __name__ == "__main__":\n    pass\n')
 
-        for task in ("agent:intake", "lint:pack-lock"):
+        for task in ("agent:intake", "lint:pack-lock", "ci:parts"):
             with self.subTest(task=task):
                 result = self.run_task(task)
 
@@ -599,7 +599,16 @@ class AgentMiseTasksTest(unittest.TestCase):
         result = self.run_task("agent:intake", "--refresh", "--check")
 
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertNotIn("apm update --yes", self.commands())
+        self.assertEqual([], self.commands())
+
+    def test_intake_without_apm_names_the_pinned_release(self) -> None:
+        self.use_project_without_fnox()
+        (self.bin / "apm").unlink()
+
+        result = self.run_task("agent:intake")
+
+        self.assertEqual(127, result.returncode, result.stderr)
+        self.assertIn("error: apm 0.33.0 is required; run 'mise install'", result.stderr)
 
     def test_intake_refuses_a_lock_hash_line_it_cannot_read(self) -> None:
         self.use_project_without_fnox()
