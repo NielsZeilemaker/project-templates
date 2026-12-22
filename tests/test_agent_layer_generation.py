@@ -373,7 +373,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
     def test_agent_task_extension_seams_are_local_and_apm_selects_targets(self) -> None:
         apm = (ROOT / "templates/_base/_apm_yml.part").read_text()
         example_apm = (ROOT / "examples/agent-layer-mvp/apm.yml").read_text()
-        tasks = (ROOT / "templates/_base/_mise_agent_tasks.part").read_text()
+        tasks = "".join((ROOT / "templates/_base" / name).read_text() for name in ("_mise_agent_tasks.part", "_agent_sync.sh"))
         mapping_comment = (
             "# Add each coding agent's APM mapping here. Claude Code and Codex are the\n"
             "# currently implemented and acceptance-tested integrations."
@@ -484,7 +484,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
         ):
             self.assertNotIn(forbidden, rendered)
         for remediation in (
-            "error: apm 0.33.0 is required; run 'mise install'",
+            'APM_PINNED = "0.33.0"',  # the version agent-sync and agent_intake.py name when apm is missing
             "error: fnox 1.30.0 is required; run 'mise install'",
             "error: python3 is required; run 'mise install'",
             "error: claude is required; install Claude Code and add 'claude' to PATH",
@@ -1271,8 +1271,9 @@ class AgentLayerGenerationTest(unittest.TestCase):
                 tasks = mise_config(project)["tasks"]
                 self.assertNotIn("check:agents", tasks)
                 self.assertIn("agent:intake", tasks)
-                self.assertNotIn("apm compile", tasks["agent:sync"]["run"])
-                self.assertIn("apm prune", tasks["agent:sync"]["run"])
+                sync = (project / tasks["agent:sync"]["run"]).read_text()
+                self.assertNotIn("apm compile", sync)
+                self.assertIn("apm prune", sync)
                 self.assertEqual("@AGENTS.md\n", (project / "CLAUDE.md").read_text())
                 self.assertIn(".agent-intake/", (project / ".gitignore").read_text().splitlines())
                 managed = re.compile(mise_config(project)["env"]["APM_MANAGED"])
