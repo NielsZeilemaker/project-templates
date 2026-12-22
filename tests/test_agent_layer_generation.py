@@ -1820,8 +1820,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
                 for called in (hooks["check-symlinks"]["entry"], hooks["gitleaks"]["entry"], tasks["agent:sync"]["run"]):
                     self.assertTrue(os.access(project / called, os.X_OK), called)
                 for task in ("agent:intake", "lint:pack-lock", "ci:parts"):
-                    python, script = tasks[task]["run"].split()
-                    self.assertEqual("python3", python)
+                    script = re.search(r"^python3 -I (\S+\.py)", tasks[task]["run"], re.M)[1]
                     self.assertEqual(scripts, (project / script).parent)
                     self.assertTrue((project / script).is_file(), script)
                 self.assertFalse((scripts / "files-or-repo").exists())
