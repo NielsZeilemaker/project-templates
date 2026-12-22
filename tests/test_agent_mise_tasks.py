@@ -1933,7 +1933,7 @@ class GitleaksFilesTest(unittest.TestCase):
             found = scan("a b.txt", "sub/c.txt")
             self.assertEqual(7, found.returncode, found.stderr)
             self.assertEqual(["./a b.txt", "./sub/c.txt",
-                              f"dir . --redact --verbose --no-banner --config {project}/.gitleaks.toml"], found.stdout.splitlines())
+                              f"dir . --redact --verbose --no-banner --config {project.resolve()}/.gitleaks.toml"], found.stdout.splitlines())
             self.assertEqual((0, ""), (scan().returncode, scan().stdout))
 
 
