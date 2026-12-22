@@ -38,11 +38,6 @@ def fail(message):
     sys.exit(1)
 
 
-if not shutil.which("apm"):
-    print(f"error: apm {APM_PINNED} is required; run 'mise install'", file=sys.stderr)
-    sys.exit(127)
-
-
 def scalar(text):
     if text[:1] == "'":
         return text[1:-1].replace("''", "'")
